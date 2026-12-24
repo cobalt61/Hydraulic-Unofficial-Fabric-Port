@@ -1,0 +1,91 @@
+# Temporary: builds the three 26.4.1 forks against each other and boots them together.
+name: Verify 26.4.1 set
+on:
+  push:
+    branches: [claude/verify-26.4.1]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: claude/26.4.1-block-sounds
+          path: hydraulic
+          submodules: recursive
+      - uses: actions/checkout@v5
+        with:
+          repository: cobalt61/Geyser-Unofficial-Updates
+          ref: claude/26.4.1
+          path: geyser
+          submodules: recursive
+      - uses: actions/checkout@v5
+        with:
+          repository: cobalt61/Floodgate-Modded-Unofficial-Update-Fabric-Port
+          ref: 26.4.1-update-basis
+          path: floodgate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The branch name sets the version, and this one is what the other two ask for.
+      - name: Build Geyser
+        working-directory: geyser
+        run: |
+          git checkout -B feature/26.4
+          ./gradlew build publishToMavenLocal
+          find ~/.m2/repository/org/geysermc/geyser -name '*.pom' | sort
+
+      - name: Build Floodgate against that Geyser
+        working-directory: floodgate
+        run: |
+          sed -i 's#// mavenLocal()#mavenLocal()#' build-logic/src/main/kotlin/floodgate-modded.build-logic.gradle.kts
+          ./gradlew build
+
+      - name: Build Hydraulic against that Geyser
+        working-directory: hydraulic
+        run: ./gradlew build
+
+      - name: Boot a server with all three
+        run: |
+          mkdir -p server/mods && cd server
+          installer=$(curl -fsSL https://meta.fabricmc.net/v2/versions/installer | jq -r 'map(select(.stable))[0].version')
+          curl -fsSL -o server.jar "https://meta.fabricmc.net/v2/versions/loader/26.4.1/0.20.1/$installer/server/jar"
+          curl -fsSL -o mods/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0%2B26.4.1/fabric-api-0.170.0%2B26.4.1.jar"
+          cp ../geyser/bootstrap/mod/fabric/build/libs/Geyser-Fabric.jar mods/
+          cp ../floodgate/fabric/build/libs/floodgate-fabric.jar mods/
+          cp ../hydraulic/fabric/build/libs/hydraulic-fabric.jar mods/
+          cp ../hydraulic/test/build/libs/hydraulic-test-mod-fabric.jar mods/
+          echo eula=true > eula.txt
+          printf 'level-type=minecraft\\:flat\n' > server.properties
+          mkfifo console
+          java -Xmx4G -jar server.jar nogui < console > ../server.log 2>&1 &
+          pid=$!
+          exec 3> console
+          for i in $(seq 1 120); do
+            grep -q 'Done (' ../server.log && break
+            kill -0 $pid 2>/dev/null || break
+            sleep 5
+          done
+          sleep 120
+          echo stop >&3 || true
+          timeout 120 tail --pid=$pid -f /dev/null || kill $pid
+          cat ../server.log
+          grep -q 'Done (' ../server.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-jars-and-log
+          if-no-files-found: warn
+          path: |
+            server.log
+            geyser/bootstrap/mod/fabric/build/libs/Geyser-Fabric.jar
+            floodgate/fabric/build/libs/floodgate-fabric.jar
+            hydraulic/fabric/build/libs/hydraulic-fabric.jar
