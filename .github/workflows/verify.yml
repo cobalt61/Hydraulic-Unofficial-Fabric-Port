@@ -1,4 +1,3 @@
-# Temporary: builds the three 26.4.1 forks against each other and boots them together.
 name: Verify 26.4.1 set
 on:
   push:
@@ -10,11 +9,10 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: claude/26.4.1-block-sounds
           path: hydraulic
           submodules: recursive
       - uses: actions/checkout@v5
@@ -34,50 +32,30 @@ jobs:
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
 
-      # The branch name sets the version, and this one is what the other two ask for.
-      - name: Build Geyser
+      - name: Build and publish required Geyser modules
         working-directory: geyser
         run: |
+          # Geyser derives its publication version from the branch name.
           git checkout -B feature/26.4
-          ./gradlew build publishToMavenLocal
-          find ~/.m2/repository/org/geysermc/geyser -name '*.pom' | sort
+          ./gradlew build :api:publishToMavenLocal :common:publishToMavenLocal \
+            :core:publishToMavenLocal :mod:publishToMavenLocal :fabric:publishToMavenLocal :neoforge:publishToMavenLocal \
+            -Dmaven.repo.local="$GITHUB_WORKSPACE/m2" --console=plain
+          find "$GITHUB_WORKSPACE/m2/org/geysermc/geyser" -name '*.pom' | sort
 
-      - name: Build Floodgate against that Geyser
+      - name: Build Floodgate against the local Geyser
         working-directory: floodgate
         run: |
-          sed -i 's#// mavenLocal()#mavenLocal()#' build-logic/src/main/kotlin/floodgate-modded.build-logic.gradle.kts
-          ./gradlew build
+          ./gradlew build -I "$GITHUB_WORKSPACE/hydraulic/.github/verification/local-geyser.gradle" \
+            -Dmaven.repo.local="$GITHUB_WORKSPACE/m2" --console=plain
 
-      - name: Build Hydraulic against that Geyser
+      - name: Build Hydraulic against the local Geyser
         working-directory: hydraulic
-        run: ./gradlew build
+        run: |
+          ./gradlew build -I "$GITHUB_WORKSPACE/hydraulic/.github/verification/local-geyser.gradle" \
+            -Dmaven.repo.local="$GITHUB_WORKSPACE/m2" --console=plain
 
       - name: Boot a server with all three
-        run: |
-          mkdir -p server/mods && cd server
-          installer=$(curl -fsSL https://meta.fabricmc.net/v2/versions/installer | jq -r 'map(select(.stable))[0].version')
-          curl -fsSL -o server.jar "https://meta.fabricmc.net/v2/versions/loader/26.4.1/0.20.1/$installer/server/jar"
-          curl -fsSL -o mods/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0%2B26.4.1/fabric-api-0.170.0%2B26.4.1.jar"
-          cp ../geyser/bootstrap/mod/fabric/build/libs/Geyser-Fabric.jar mods/
-          cp ../floodgate/fabric/build/libs/floodgate-fabric.jar mods/
-          cp ../hydraulic/fabric/build/libs/hydraulic-fabric.jar mods/
-          cp ../hydraulic/test/build/libs/hydraulic-test-mod-fabric.jar mods/
-          echo eula=true > eula.txt
-          printf 'level-type=minecraft\\:flat\n' > server.properties
-          mkfifo console
-          java -Xmx4G -jar server.jar nogui < console > ../server.log 2>&1 &
-          pid=$!
-          exec 3> console
-          for i in $(seq 1 120); do
-            grep -q 'Done (' ../server.log && break
-            kill -0 $pid 2>/dev/null || break
-            sleep 5
-          done
-          sleep 120
-          echo stop >&3 || true
-          timeout 120 tail --pid=$pid -f /dev/null || kill $pid
-          cat ../server.log
-          grep -q 'Done (' ../server.log
+        run: bash hydraulic/.github/verification/test-server.sh "$GITHUB_WORKSPACE"
 
       - uses: actions/upload-artifact@v4
         if: always()

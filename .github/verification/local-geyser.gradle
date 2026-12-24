@@ -1,0 +1,33 @@
+// Resolve Geyser modules exclusively from the Maven repository built in this run.
+def localRepository = System.getProperty("maven.repo.local")
+if (!localRepository) {
+    throw new GradleException("Set -Dmaven.repo.local to the verification repository")
+}
+gradle.beforeProject { project ->
+    project.repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "verificationGeyser"
+                    url = uri(localRepository)
+                }
+            }
+            filter {
+                includeGroup("org.geysermc.geyser")
+            }
+        }
+    }
+}
+
+// Floodgate's published API can request an older Geyser common module.
+// Align every Geyser module with the build published above.
+gradle.beforeProject { project ->
+    project.configurations.configureEach {
+        resolutionStrategy.eachDependency { dependency ->
+            if (dependency.requested.group == "org.geysermc.geyser") {
+                dependency.useVersion("preview-feature-26.4-SNAPSHOT")
+                dependency.because("All verification builds must use the same locally published Geyser")
+            }
+        }
+    }
+}
