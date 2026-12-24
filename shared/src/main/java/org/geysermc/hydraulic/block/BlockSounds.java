@@ -1,6 +1,7 @@
 package org.geysermc.hydraulic.block;
 
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -73,12 +74,13 @@ public final class BlockSounds {
     @NotNull
     public static BlockSounds of(@NotNull List<Block> blocks, @NotNull LevelReader level) {
         BlockSounds sounds = new BlockSounds();
+        Registry<BlockSoundSet> soundSets = level.registryAccess().lookupOrThrow(BlockSoundSets.WOOD.registryKey());
         for (Block block : blocks) {
             Identifier id = BuiltInRegistries.BLOCK.getKey(block);
             Blocks entry = new Blocks();
             var soundSet = block.defaultBlockState().getSoundsAsHolder(level).orElse(null);
             ResourceKey<BlockSoundSet> soundSetKey = soundSet == null ? null : soundSet.unwrapKey().orElse(null);
-            entry.sound(soundSet == null || soundSetKey == null ? DEFAULT_GROUP : sounds.group(soundSetKey, soundSet.value()));
+            entry.sound(soundSet == null || soundSetKey == null ? DEFAULT_GROUP : sounds.group(soundSetKey, soundSet.value(), soundSets));
             sounds.blocks.put(id.toString(), entry);
         }
         return sounds;
@@ -116,25 +118,30 @@ public final class BlockSounds {
     }
 
     @NotNull
-    private String group(@NotNull ResourceKey<BlockSoundSet> key, @NotNull BlockSoundSet type) {
+    private String group(@NotNull ResourceKey<BlockSoundSet> key, @NotNull BlockSoundSet type, @NotNull Registry<BlockSoundSet> soundSets) {
         String vanilla = VANILLA.get(key);
         if (vanilla != null) {
             return vanilla;
         }
 
-        Identifier identifyingSound = soundLocation(type.breakSound())
-            .or(() -> soundLocation(type.placeSound()))
-            .or(() -> soundLocation(type.hitSound()))
-            .or(() -> soundLocation(type.stepSound()))
-            .or(() -> soundLocation(type.fallSound()))
-            .orElse(null);
-
-        if (identifyingSound == null) {
+        Identifier sound = identifyingSound(type).orElse(null);
+        if (sound == null) {
             return DEFAULT_GROUP;
         }
 
-        // Custom sets are emitted as their own group, even when they reference vanilla sound events.
-        String group = identifyingSound.getNamespace() + "." + identifyingSound.getPath().replace('/', '.');
+        // A sound set made from vanilla sounds plays like the vanilla set it borrows its sound from.
+        // Bedrock doesn't know Java's sound event names, so a group of our own would be silent there.
+        if (sound.getNamespace().equals(MINECRAFT)) {
+            for (Map.Entry<ResourceKey<BlockSoundSet>, String> entry : VANILLA.entrySet()) {
+                BlockSoundSet candidate = soundSets.getValue(entry.getKey());
+                if (candidate != null && identifyingSound(candidate).filter(sound::equals).isPresent()) {
+                    return entry.getValue();
+                }
+            }
+            return DEFAULT_GROUP;
+        }
+
+        String group = sound.getNamespace() + "." + sound.getPath().replace('/', '.');
         if (!this.blockSounds.containsKey(group)) {
             this.define(group, type);
         }
@@ -193,8 +200,14 @@ public final class BlockSounds {
         return event;
     }
 
-    private static Optional<Identifier> soundLocation(Optional<Holder<SoundEvent>> sound) {
-        return sound.map(holder -> holder.value().location());
+    // Any of a set's sounds may be missing, so take the first it has, preferring the break sound.
+    private static Optional<Identifier> identifyingSound(@NotNull BlockSoundSet type) {
+        return type.breakSound()
+            .or(type::placeSound)
+            .or(type::hitSound)
+            .or(type::stepSound)
+            .or(type::fallSound)
+            .map(holder -> holder.value().location());
     }
 
     @NotNull
