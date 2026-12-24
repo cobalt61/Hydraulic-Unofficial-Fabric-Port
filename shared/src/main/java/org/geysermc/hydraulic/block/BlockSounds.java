@@ -5,6 +5,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
@@ -70,13 +71,14 @@ public final class BlockSounds {
      * @return the sounds, to be written to the resource pack
      */
     @NotNull
-    public static BlockSounds of(@NotNull List<Block> blocks) {
+    public static BlockSounds of(@NotNull List<Block> blocks, @NotNull LevelReader level) {
         BlockSounds sounds = new BlockSounds();
         for (Block block : blocks) {
             Identifier id = BuiltInRegistries.BLOCK.getKey(block);
             Blocks entry = new Blocks();
-            ResourceKey<BlockSoundSet> soundSetKey = block.defaultBlockState().getSounds().orElse(null);
-            entry.sound(soundSetKey == null ? DEFAULT_GROUP : sounds.group(soundSetKey));
+            var soundSet = block.defaultBlockState().getSoundsAsHolder(level).orElse(null);
+            ResourceKey<BlockSoundSet> soundSetKey = soundSet == null ? null : soundSet.unwrapKey().orElse(null);
+            entry.sound(soundSet == null || soundSetKey == null ? DEFAULT_GROUP : sounds.group(soundSetKey, soundSet.value()));
             sounds.blocks.put(id.toString(), entry);
         }
         return sounds;
@@ -114,13 +116,12 @@ public final class BlockSounds {
     }
 
     @NotNull
-    private String group(@NotNull ResourceKey<BlockSoundSet> key) {
+    private String group(@NotNull ResourceKey<BlockSoundSet> key, @NotNull BlockSoundSet type) {
         String vanilla = VANILLA.get(key);
         if (vanilla != null) {
             return vanilla;
         }
 
-        BlockSoundSet type = BuiltInRegistries.BLOCK_SOUND_SET.getValue(key);
         Identifier identifyingSound = soundLocation(type.breakSound())
             .or(() -> soundLocation(type.placeSound()))
             .or(() -> soundLocation(type.hitSound()))
@@ -135,8 +136,7 @@ public final class BlockSounds {
         // A custom sound set using vanilla sounds can reuse the corresponding Bedrock group.
         if (identifyingSound.getNamespace().equals(MINECRAFT)) {
             for (Map.Entry<ResourceKey<BlockSoundSet>, String> entry : VANILLA.entrySet()) {
-                BlockSoundSet vanillaSet = BuiltInRegistries.BLOCK_SOUND_SET.getValue(entry.getKey());
-                if (soundLocation(vanillaSet.breakSound()).filter(identifyingSound::equals).isPresent()) {
+                if (soundLocation(type.breakSound()).filter(identifyingSound::equals).isPresent()) {
                     return entry.getValue();
                 }
             }
@@ -217,7 +217,7 @@ public final class BlockSounds {
             try {
                 @SuppressWarnings("unchecked")
                 ResourceKey<BlockSoundSet> key = (ResourceKey<BlockSoundSet>) field.get(null);
-                if (key.location().getNamespace().equals(MINECRAFT)) {
+                if (key.identifier().getNamespace().equals(MINECRAFT)) {
                     String name = field.getName().toLowerCase(Locale.ROOT);
                     groups.putIfAbsent(key, RENAMED.getOrDefault(name, name));
                 }
