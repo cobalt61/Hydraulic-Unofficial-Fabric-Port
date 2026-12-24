@@ -1,10 +1,13 @@
 package org.geysermc.hydraulic.block;
 
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import org.geysermc.pack.bedrock.resource.Blocks;
 import org.geysermc.pack.bedrock.resource.Sounds;
 import org.geysermc.pack.bedrock.resource.sounds.InteractiveSounds;
@@ -14,11 +17,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 // TODO: Move into PackConverter
 public final class BlockSounds {
@@ -54,7 +57,7 @@ public final class BlockSounds {
         Map.entry("cobweb", "normal")
     );
 
-    private static final Map<SoundType, String> VANILLA = vanillaGroups();
+    private static final Map<ResourceKey<BlockSoundSet>, String> VANILLA = vanillaGroups();
 
     private final Map<String, Blocks> blocks = new LinkedHashMap<>();
     private final Map<String, org.geysermc.pack.bedrock.resource.sounds.BlockSounds> blockSounds = new LinkedHashMap<>();
@@ -72,7 +75,8 @@ public final class BlockSounds {
         for (Block block : blocks) {
             Identifier id = BuiltInRegistries.BLOCK.getKey(block);
             Blocks entry = new Blocks();
-            entry.sound(sounds.group(block.defaultBlockState().getSoundType()));
+            ResourceKey<BlockSoundSet> soundSetKey = block.defaultBlockState().getSounds().orElse(null);
+            entry.sound(soundSetKey == null ? DEFAULT_GROUP : sounds.group(soundSetKey));
             sounds.blocks.put(id.toString(), entry);
         }
         return sounds;
@@ -89,10 +93,10 @@ public final class BlockSounds {
     }
 
     /**
-     * Gets the contents of {@code sounds.json}, defining the sound groups made for sound types using a
+     * Gets the contents of {@code sounds.json}, defining the sound groups made for sound sets using a
      * mod's own sounds.
      *
-     * @return the sound groups, or null if every block uses one of Bedrock's
+     * @return the sounds, or null if every block uses one of Bedrock's
      */
     @Nullable
     public Sounds sounds() {
@@ -110,51 +114,74 @@ public final class BlockSounds {
     }
 
     @NotNull
-    private String group(@NotNull SoundType type) {
-        String vanilla = VANILLA.get(type);
+    private String group(@NotNull ResourceKey<BlockSoundSet> key) {
+        String vanilla = VANILLA.get(key);
         if (vanilla != null) {
             return vanilla;
         }
 
-        // A sound type made from vanilla sounds plays like the vanilla type it borrows its break sound from.
-        Identifier breakSound = type.getBreakSound().location();
-        if (breakSound.getNamespace().equals(MINECRAFT)) {
-            for (Map.Entry<SoundType, String> entry : VANILLA.entrySet()) {
-                if (entry.getKey().getBreakSound().location().equals(breakSound)) {
+        BlockSoundSet type = BuiltInRegistries.BLOCK_SOUND_SET.getValue(key);
+        Identifier identifyingSound = soundLocation(type.breakSound())
+            .or(() -> soundLocation(type.placeSound()))
+            .or(() -> soundLocation(type.hitSound()))
+            .or(() -> soundLocation(type.stepSound()))
+            .or(() -> soundLocation(type.fallSound()))
+            .orElse(null);
+
+        if (identifyingSound == null) {
+            return DEFAULT_GROUP;
+        }
+
+        // A custom sound set using vanilla sounds can reuse the corresponding Bedrock group.
+        if (identifyingSound.getNamespace().equals(MINECRAFT)) {
+            for (Map.Entry<ResourceKey<BlockSoundSet>, String> entry : VANILLA.entrySet()) {
+                BlockSoundSet vanillaSet = BuiltInRegistries.BLOCK_SOUND_SET.getValue(entry.getKey());
+                if (soundLocation(vanillaSet.breakSound()).filter(identifyingSound::equals).isPresent()) {
                     return entry.getValue();
                 }
             }
             return DEFAULT_GROUP;
         }
 
-        String group = breakSound.getNamespace() + "." + breakSound.getPath().replace('/', '.');
+        String group = identifyingSound.getNamespace() + "." + identifyingSound.getPath().replace('/', '.');
         if (!this.blockSounds.containsKey(group)) {
             this.define(group, type);
         }
         return group;
     }
 
-    // Volumes and pitches as Java scales a sound type's for each event.
-    private void define(@NotNull String group, @NotNull SoundType type) {
-        float volume = type.getVolume();
-        float pitch = type.getPitch();
+    // Volumes and pitches scale the sound set's events in the same way as the former SoundType.
+    private void define(@NotNull String group, @NotNull BlockSoundSet type) {
+        float volume = type.volume();
+        float pitch = type.pitch();
 
         Map<String, Events> events = new LinkedHashMap<>();
-        events.put("break", event(type.getBreakSound(), (volume + 1f) / 2f, pitch * 0.8f));
-        events.put("place", event(type.getPlaceSound(), (volume + 1f) / 2f, pitch * 0.8f));
-        events.put("hit", event(type.getHitSound(), (volume + 1f) / 8f, pitch * 0.5f));
+        addEvent(events, "break", type.breakSound(), (volume + 1f) / 2f, pitch * 0.8f);
+        addEvent(events, "place", type.placeSound(), (volume + 1f) / 2f, pitch * 0.8f);
+        addEvent(events, "hit", type.hitSound(), (volume + 1f) / 8f, pitch * 0.5f);
         org.geysermc.pack.bedrock.resource.sounds.BlockSounds blockSounds = new org.geysermc.pack.bedrock.resource.sounds.BlockSounds();
         blockSounds.events(events);
         this.blockSounds.put(group, blockSounds);
 
         Map<String, org.geysermc.pack.bedrock.resource.sounds.interactivesounds.blocksounds.Events> interactive = new LinkedHashMap<>();
-        interactive.put("step", interactiveEvent(type.getStepSound(), volume * 0.15f, pitch));
-        interactive.put("fall", interactiveEvent(type.getFallSound(), volume * 0.5f, pitch * 0.75f));
-        interactive.put("jump", interactiveEvent(type.getStepSound(), volume * 0.12f, pitch));
-        interactive.put("land", interactiveEvent(type.getFallSound(), volume * 0.18f, pitch));
+        addInteractiveEvent(interactive, "step", type.stepSound(), volume * 0.15f, pitch);
+        addInteractiveEvent(interactive, "fall", type.fallSound(), volume * 0.5f, pitch * 0.75f);
+        addInteractiveEvent(interactive, "jump", type.stepSound(), volume * 0.12f, pitch);
+        addInteractiveEvent(interactive, "land", type.fallSound(), volume * 0.18f, pitch);
         org.geysermc.pack.bedrock.resource.sounds.interactivesounds.BlockSounds interactiveSounds = new org.geysermc.pack.bedrock.resource.sounds.interactivesounds.BlockSounds();
         interactiveSounds.events(interactive);
         this.interactiveSounds.put(group, interactiveSounds);
+    }
+
+    private static void addEvent(Map<String, Events> events, String name, Optional<Holder<SoundEvent>> sound, float volume, float pitch) {
+        sound.ifPresent(holder -> events.put(name, event(holder.value(), volume, pitch)));
+    }
+
+    private static void addInteractiveEvent(
+        Map<String, org.geysermc.pack.bedrock.resource.sounds.interactivesounds.blocksounds.Events> events,
+        String name, Optional<Holder<SoundEvent>> sound, float volume, float pitch
+    ) {
+        sound.ifPresent(holder -> events.put(name, interactiveEvent(holder.value(), volume, pitch)));
     }
 
     @NotNull
@@ -175,17 +202,25 @@ public final class BlockSounds {
         return event;
     }
 
+    private static Optional<Identifier> soundLocation(Optional<Holder<SoundEvent>> sound) {
+        return sound.map(holder -> holder.value().location());
+    }
+
     @NotNull
-    private static Map<SoundType, String> vanillaGroups() {
-        Map<SoundType, String> groups = new IdentityHashMap<>();
-        for (Field field : SoundType.class.getFields()) {
-            if (!Modifier.isStatic(field.getModifiers()) || field.getType() != SoundType.class) {
+    private static Map<ResourceKey<BlockSoundSet>, String> vanillaGroups() {
+        Map<ResourceKey<BlockSoundSet>, String> groups = new LinkedHashMap<>();
+        for (Field field : BlockSoundSets.class.getFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) || !ResourceKey.class.isAssignableFrom(field.getType())) {
                 continue;
             }
 
             try {
-                String name = field.getName().toLowerCase(Locale.ROOT);
-                groups.putIfAbsent((SoundType) field.get(null), RENAMED.getOrDefault(name, name));
+                @SuppressWarnings("unchecked")
+                ResourceKey<BlockSoundSet> key = (ResourceKey<BlockSoundSet>) field.get(null);
+                if (key.location().getNamespace().equals(MINECRAFT)) {
+                    String name = field.getName().toLowerCase(Locale.ROOT);
+                    groups.putIfAbsent(key, RENAMED.getOrDefault(name, name));
+                }
             } catch (IllegalAccessException ignored) {
             }
         }
