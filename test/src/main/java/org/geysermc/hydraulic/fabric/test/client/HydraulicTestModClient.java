@@ -3,9 +3,7 @@ package org.geysermc.hydraulic.fabric.test.client;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
 import net.minecraft.client.core.registries.BuiltInClientRegistries;
-import net.minecraft.core.Registry;
-import net.minecraft.resources.Identifier;
-import org.geysermc.hydraulic.fabric.test.HydraulicTestMod;
+import net.minecraft.client.renderer.entity.EntityRenderers;
 import org.geysermc.hydraulic.fabric.test.ModEntities;
 
 public class HydraulicTestModClient implements ClientModInitializer {
@@ -14,14 +12,14 @@ public class HydraulicTestModClient implements ClientModInitializer {
         ModelLayerRegistry.registerModelLayer(CritterModel.LAYER, CritterModel::createBodyLayer);
         ModelLayerRegistry.registerModelLayer(GolemModel.LAYER, GolemModel::createBodyLayer);
 
-        Registry.register(
+        EntityRenderers.register(
                 BuiltInClientRegistries.ENTITY_RENDERER,
-                Identifier.fromNamespaceAndPath(HydraulicTestMod.MOD_ID, "critter"),
+                ModEntities.CRITTER,
                 context -> new CritterRenderer<>(context, CritterModel::new)
         );
-        Registry.register(
+        EntityRenderers.register(
                 BuiltInClientRegistries.ENTITY_RENDERER,
-                Identifier.fromNamespaceAndPath(HydraulicTestMod.MOD_ID, "golem"),
+                ModEntities.GOLEM,
                 GolemRenderer::new
         );
     }
