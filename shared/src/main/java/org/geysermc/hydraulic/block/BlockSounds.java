@@ -133,16 +133,7 @@ public final class BlockSounds {
             return DEFAULT_GROUP;
         }
 
-        // A custom sound set using vanilla sounds can reuse the corresponding Bedrock group.
-        if (identifyingSound.getNamespace().equals(MINECRAFT)) {
-            for (Map.Entry<ResourceKey<BlockSoundSet>, String> entry : VANILLA.entrySet()) {
-                if (soundLocation(type.breakSound()).filter(identifyingSound::equals).isPresent()) {
-                    return entry.getValue();
-                }
-            }
-            return DEFAULT_GROUP;
-        }
-
+        // Custom sets are emitted as their own group, even when they reference vanilla sound events.
         String group = identifyingSound.getNamespace() + "." + identifyingSound.getPath().replace('/', '.');
         if (!this.blockSounds.containsKey(group)) {
             this.define(group, type);
