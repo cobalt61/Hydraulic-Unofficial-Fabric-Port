@@ -14,7 +14,8 @@ public class EntityRenderers {
     @Intercept.Capture
     public static CaptureChannel<EntityRendererRegistration> CAPTURE;
 
-    public static void register(Value type, Supplier<Trace> provider) {
+    // Since 26.4 vanilla's method takes the registry to add to, ahead of the entity type
+    public static void register(Value registry, Value type, Supplier<Trace> provider) {
         CAPTURE.emit(new EntityRendererRegistration(type, provider));
     }
 }
